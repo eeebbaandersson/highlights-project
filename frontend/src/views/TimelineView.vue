@@ -945,6 +945,12 @@ function handleHighlightDeleted(deletedId) {
     .highlight-item:hover {
         transform: translatex(2px);
     }
+}
 
+@media (prefers-reduced-motion: reduce) {
+    .highlight-item {
+        opacity: 1;
+        animation: none;
+    }
 }
 </style>
