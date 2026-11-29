@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { RouterLink } from "vue-router";
 
 
-const subTitle = ref('A year goes by fast, and without a place to capture it, even our best moments are easily forgotten. What is worth remembering or what you choose to capture, is entirely up to you.')
+const subTitle = ref('Time passes in a blink of an eye, and even the most memorable moments can easily fade. This is a space to capture what matters, whenever you start and however you define it.')
 </script>
 
 <template>
