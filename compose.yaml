@@ -17,8 +17,22 @@ services:
     volumes:
       - database_data:/var/lib/postgresql/data:rw
 ###< doctrine/doctrine-bundle ###
-
+  minio:
+    image: minio/minio:latest
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-user}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-secretpassword}
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - minio_data:/data
 volumes:
   ###> doctrine/doctrine-bundle ###
   database_data:
 ###< doctrine/doctrine-bundle ###
+
+  minio_data:
