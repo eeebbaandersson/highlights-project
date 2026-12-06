@@ -5,6 +5,7 @@ namespace App\Service;
 use App\Entity\Highlight;
 use App\Repository\CategoryRepository;
 use App\Repository\HighlightRepository;
+use App\Service\MediaStorageService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -16,7 +17,8 @@ class HighlightService {
         private EntityManagerInterface $entityManager,
         private HighlightRepository $highlightRepository,
         private CategoryRepository $categoryRepository,
-        private ValidatorInterface $validator
+        private ValidatorInterface $validator,
+        private MediaStorageService $mediaStorageService,
     ) {}
 
     public function getAllHighlights(): array
@@ -26,7 +28,6 @@ class HighlightService {
 
     public function createHighlight(array $data): Highlight
     {
-
         $this->validateInputTypes($data);
 
         $highlight = new Highlight();
@@ -52,12 +53,13 @@ class HighlightService {
             $highlight->setCategory($category);
         }
 
+        $highlight->setMediaKey($this->normalizeMediaKey($data['mediaKey'] ?? null));
+
         // Execute built in Symfony validation based on assert-rules
         $errors = $this->validator->validate($highlight);
 
         if (count($errors) > 0) {
-            $errorsString = (string)$errors;
-            throw new BadRequestHttpException($errorsString);
+            throw new BadRequestHttpException((string) $errors);
         }
 
         $this->entityManager->persist($highlight);
@@ -112,6 +114,15 @@ class HighlightService {
             }
         }
 
+        $oldMediaKey = $highlight->getMediaKey();
+        $mediaKeyChanged = false;
+
+        if (array_key_exists('mediaKey', $data)) {
+            $newMediaKey = $this->normalizeMediaKey($data['mediaKey']);
+            $highlight->setMediaKey($newMediaKey);
+            $mediaKeyChanged = $newMediaKey !== $oldMediaKey;
+        }
+
         $errors = $this->validator->validate($highlight);
 
         if (count($errors) > 0) {
@@ -119,6 +130,10 @@ class HighlightService {
         }
 
         $this->entityManager->flush();
+
+        if ($mediaKeyChanged && $oldMediaKey !== null) {
+            $this->mediaStorageService->deleteObject($oldMediaKey);
+        }
 
         return $highlight;
     }
@@ -130,13 +145,29 @@ class HighlightService {
         if (!$highlight) {
             throw new NotFoundHttpException("Highlight not found.");
         }
+
+        $mediaKey = $highlight->getMediaKey();
+
         $this->entityManager->remove($highlight);
         $this->entityManager->flush();
+
+        if ($mediaKey !== null) {
+            $this->mediaStorageService->deleteObject($mediaKey);
+        }
+    }
+
+    private function normalizeMediaKey(?string $mediaKey): ?string
+    {
+        if ($mediaKey === null || trim($mediaKey) === '') {
+            return null;
+        }
+
+        return $mediaKey;
     }
 
     private function validateInputTypes(array $data): void
     {
-        foreach (['title', 'description', 'date'] as $field) {
+        foreach (['title', 'description', 'date', 'mediaKey'] as $field) {
             if (isset($data[$field]) && !is_string($data[$field])) {
                 throw new BadRequestHttpException("$field must be a string.");
             }
