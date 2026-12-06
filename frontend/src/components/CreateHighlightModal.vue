@@ -1,7 +1,8 @@
 <script setup>
-import { ref, watch, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import CategoryIcon from './CategoryIcon.vue'
 import { highlightService } from '../service/highlightService.js'
+import { mediaService } from '../service/mediaService.js'
 
 const props = defineProps({
     open: {
@@ -21,11 +22,13 @@ const props = defineProps({
 const emit = defineEmits(['close', 'created'])
 
 const isSaving = ref(false)
+const uploadStatus = ref('')
 const errorMessage = ref('')
 let formSession = 0
 
 const dialogEl = ref(null)
 const titleEl = ref(null)
+const fileInputEl = ref(null)
 let opener = null
 let openRequest = 0
 
@@ -35,6 +38,38 @@ const form = ref({
     category: '',
     description: '',
 })
+
+const selectedFile = ref(null)
+const previewUrl = ref('')
+
+const isVideo = computed(() => selectedFile.value?.type?.startsWith('video/') ?? false)
+
+function clearSelectedMedia() {
+    if (previewUrl.value) {
+        URL.revokeObjectURL(previewUrl.value)
+        previewUrl.value = ''
+    }
+    selectedFile.value = null
+    if (fileInputEl.value) {
+        fileInputEl.value.value = ''
+    }
+}
+
+function handleFileChange(event) {
+    errorMessage.value = ''
+    const file = event.target.files?.[0] ?? null
+
+    clearSelectedMedia()
+    if (!file) return
+
+    try {
+        mediaService.validateFile(file)
+        selectedFile.value = file
+        previewUrl.value = URL.createObjectURL(file)
+    } catch (error) {
+        errorMessage.value = error?.message || 'Invalid file.'
+    }
+}
 
 function getInitialDate() {
     const now = new Date()
@@ -46,6 +81,8 @@ function getInitialDate() {
 
 function resetForm() {
     errorMessage.value = ''
+    uploadStatus.value = ''
+    clearSelectedMedia()
     form.value = {
         title: '',
         date: getInitialDate(),
@@ -68,6 +105,7 @@ watch(
         formSession += 1
 
         if (!isOpen) {
+            clearSelectedMedia()
             if (dialogEl.value?.open) dialogEl.value.close()
             restoreFocus()
             return
@@ -89,6 +127,8 @@ watch(
 function closeModal() {
     formSession += 1
     isSaving.value = false
+    uploadStatus.value = ''
+    clearSelectedMedia()
     emit('close')
 }
 
@@ -113,13 +153,25 @@ async function handleCreate() {
 
     isSaving.value = true
     errorMessage.value = ''
+    uploadStatus.value = ''
 
     try {
+        let mediaKey = null
+
+        if (selectedFile.value) {
+            uploadStatus.value = 'Uploading media...'
+            mediaKey = await mediaService.upload(selectedFile.value)
+        }
+
+        if (!isCurrentSession()) return
+
+        uploadStatus.value = 'Creating...'
         const created = await highlightService.create({
             title: form.value.title.trim(),
             date: form.value.date,
             category: form.value.category || null,
             description: form.value.description.trim() || null,
+            mediaKey,
         })
 
         emit('created', created)
@@ -129,13 +181,17 @@ async function handleCreate() {
             errorMessage.value = error?.message || 'Could not create highlight.'
         }
     } finally {
-        if (isCurrentSession()) isSaving.value = false
+        if (isCurrentSession()) {
+            isSaving.value = false
+            uploadStatus.value = ''
+        }
     }
 }
 
 onBeforeUnmount(() => {
     ++openRequest
     formSession += 1
+    clearSelectedMedia()
     if (dialogEl.value?.open) dialogEl.value.close()
     restoreFocus()
 })
@@ -208,6 +264,42 @@ onBeforeUnmount(() => {
                     />
                 </label>
 
+                <div class="field">
+                    <span>Image or video (optional)</span>
+                    <input
+                        ref="fileInputEl"
+                        type="file"
+                        accept="image/*,video/*"
+                        :disabled="isSaving"
+                        @change="handleFileChange"
+                    />
+
+                    <div v-if="previewUrl" class="media-preview">
+                        <video
+                            v-if="isVideo"
+                            :src="previewUrl"
+                            controls
+                            muted
+                            playsinline
+                            class="preview-element"
+                        />
+                        <img
+                            v-else
+                            :src="previewUrl"
+                            alt="Selected media preview"
+                            class="preview-element"
+                        />
+                        <button
+                            type="button"
+                            class="btn-remove-media"
+                            :disabled="isSaving"
+                            @click="clearSelectedMedia"
+                        >
+                            Remove media
+                        </button>
+                    </div>
+                </div>
+
                 <footer class="modal-footer">
                     <button
                         type="button"
@@ -221,7 +313,7 @@ onBeforeUnmount(() => {
                         class="btn-primary"
                         :disabled="isSaving"
                     >
-                        {{ isSaving ? 'Creating...' : 'CREATE' }}
+                        {{ isSaving ? (uploadStatus || 'Creating...') : 'CREATE' }}
                     </button>
                 </footer>
             </form>
@@ -394,6 +486,41 @@ onBeforeUnmount(() => {
 
 .btn-text:hover {
     color: rgba(255, 255, 255, 0.9);
+}
+
+.media-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    margin-top: 0.4rem;
+    padding: 0.65rem;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
+}
+
+.preview-element {
+    display: block;
+    width: 100%;
+    max-height: 200px;
+    object-fit: cover;
+    border-radius: 14px;
+}
+
+.btn-remove-media {
+    align-self: flex-start;
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 8px;
+    padding: 0.35rem 0.65rem;
+    color: rgba(255, 255, 255, 0.65);
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+
+.btn-remove-media:hover {
+    color: #fca5a5;
+    border-color: rgba(252, 165, 165, 0.4);
 }
 
 @media (max-width: 520px) {

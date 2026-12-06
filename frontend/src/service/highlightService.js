@@ -18,6 +18,8 @@ function normalizeHighlight(item) {
         category: typeof item.category === 'string'
             ? item.category
             : item.category?.name ?? '',
+        mediaKey: item.mediaKey ?? null,
+        mediaUrl: item.mediaUrl ?? null,
     }
 }
 

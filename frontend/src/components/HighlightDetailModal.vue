@@ -1,7 +1,8 @@
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import CategoryIcon from './CategoryIcon.vue'
 import { highlightService } from '../service/highlightService.js'
+import { mediaService } from '../service/mediaService.js'
 
 const props = defineProps({
     highlight: {
@@ -18,9 +19,15 @@ const emit = defineEmits(['close', 'updated', 'deleted'])
 
 const isEditing = ref(false)
 const isSaving = ref(false)
+const uploadStatus = ref('')
 const isDeleting = ref(false)
 const confirmDelete = ref(false)
 const errorMessage = ref('')
+
+const fileInputEl = ref(null)
+const selectedFile = ref(null)
+const localPreviewUrl = ref('')
+const removeExistingMedia = ref(false)
 
 const form = ref({
     title: '',
@@ -29,13 +36,85 @@ const form = ref({
     description: '',
 })
 
+const isExistingVideo = computed(() => mediaService.isVideoHighlight(props.highlight))
+const isLocalVideo = computed(() => selectedFile.value?.type?.startsWith('video/') ?? false)
+
+const showExistingMediaInEdit = computed(() => {
+    return Boolean(props.highlight?.mediaUrl) && !removeExistingMedia.value && !selectedFile.value
+})
+
+function clearLocalPreview() {
+    if (localPreviewUrl.value) {
+        URL.revokeObjectURL(localPreviewUrl.value)
+        localPreviewUrl.value = ''
+    }
+    selectedFile.value = null
+    if (fileInputEl.value) {
+        fileInputEl.value.value = ''
+    }
+}
+
+function resetMediaEditState() {
+    clearLocalPreview()
+    removeExistingMedia.value = false
+    uploadStatus.value = ''
+}
+
+function startEditing() {
+    if (!props.highlight) return
+    errorMessage.value = ''
+    confirmDelete.value = false
+    resetMediaEditState()
+    form.value = {
+        title: props.highlight.title || '',
+        date: props.highlight.date || '',
+        category: props.highlight.category || '',
+        description: props.highlight.description || '',
+    }
+    isEditing.value = true
+}
+
+function cancelEditing() {
+    errorMessage.value = ''
+    resetMediaEditState()
+    isEditing.value = false
+}
+
+function handleFileChange(event) {
+    errorMessage.value = ''
+    const file = event.target.files?.[0] ?? null
+
+    clearLocalPreview()
+    if (!file) return
+
+    try {
+        mediaService.validateFile(file)
+        selectedFile.value = file
+        localPreviewUrl.value = URL.createObjectURL(file)
+        removeExistingMedia.value = false
+    } catch (error) {
+        errorMessage.value = error?.message || 'Invalid file.'
+    }
+}
+
+function handleRemoveExistingMedia() {
+    errorMessage.value = ''
+    clearLocalPreview()
+    removeExistingMedia.value = true
+}
+
 watch(
     () => props.highlight,
     (item) => {
-        if (!item) return
+        if (!item) {
+            resetMediaEditState()
+            isEditing.value = false
+            return
+        }
         isEditing.value = false
         confirmDelete.value = false
         errorMessage.value = ''
+        resetMediaEditState()
         form.value = {
             title: item.title || '',
             date: item.date || '',
@@ -53,33 +132,55 @@ function handleKeydown(event) {
 }
 
 onMounted(() => window.addEventListener('keydown', handleKeydown))
-onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
+onUnmounted(() => {
+    window.removeEventListener('keydown', handleKeydown)
+    clearLocalPreview()
+})
+
+function resolveNextMediaKey() {
+    if (removeExistingMedia.value) {
+        return null
+    }
+    return props.highlight?.mediaKey ?? null
+}
 
 async function handleSave() {
-    if (!props.highlight || !form.value.title.trim() || !form.value.date) return
+    if (!props.highlight || isSaving.value || !form.value.title.trim() || !form.value.date) return
 
     isSaving.value = true
     errorMessage.value = ''
+    uploadStatus.value = ''
 
     try {
+        let mediaKey = resolveNextMediaKey()
+
+        if (selectedFile.value) {
+            uploadStatus.value = 'Uploading media...'
+            mediaKey = await mediaService.upload(selectedFile.value)
+        }
+
+        uploadStatus.value = 'Saving...'
         const updated = await highlightService.update(props.highlight.id, {
             title: form.value.title.trim(),
             date: form.value.date,
             category: form.value.category || null,
             description: form.value.description.trim() || null,
+            mediaKey,
         })
 
+        resetMediaEditState()
         isEditing.value = false
         emit('updated', updated)
     } catch (error) {
         errorMessage.value = error?.message || 'Could not update highlight.'
     } finally {
         isSaving.value = false
+        uploadStatus.value = ''
     }
 }
 
 async function handleDelete() {
-    if (!props.highlight) return
+    if (!props.highlight || isDeleting.value) return
 
     const deletedId = props.highlight.id
     isDeleting.value = true
@@ -125,6 +226,25 @@ async function handleDelete() {
 
                 <div v-if="!isEditing" class="modal-body">
                     <h2 class="modal-title">{{ highlight.title }}</h2>
+
+                    <div v-if="highlight.mediaUrl" class="media-box">
+                        <video
+                            v-if="isExistingVideo"
+                            :src="highlight.mediaUrl"
+                            controls
+                            preload="metadata"
+                            playsinline
+                            class="media-element"
+                        />
+                        <img
+                            v-else
+                            :src="highlight.mediaUrl"
+                            :alt="highlight.title"
+                            loading="lazy"
+                            class="media-element"
+                        />
+                    </div>
+
                     <p v-if="highlight.description" class="modal-description">
                         {{ highlight.description }}
                     </p>
@@ -174,7 +294,7 @@ async function handleDelete() {
                             class="btn-icon"
                             aria-label="Edit highlight"
                             title="Edit highlight"
-                            @click="isEditing = true"
+                            @click="startEditing"
                         >
                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="action-icon">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
@@ -215,11 +335,78 @@ async function handleDelete() {
                         <textarea v-model="form.description" rows="4" />
                     </label>
 
+                    <div class="field">
+                        <span>Media</span>
+
+                        <div v-if="localPreviewUrl" class="media-box">
+                            <video
+                                v-if="isLocalVideo"
+                                :src="localPreviewUrl"
+                                controls
+                                muted
+                                playsinline
+                                class="media-element is-compact"
+                            />
+                            <img
+                                v-else
+                                :src="localPreviewUrl"
+                                alt="New media preview"
+                                class="media-element is-compact"
+                            />
+                            <button
+                                type="button"
+                                class="btn-remove-media"
+                                :disabled="isSaving"
+                                @click="clearLocalPreview"
+                            >
+                                Cancel new file
+                            </button>
+                        </div>
+
+                        <div v-else-if="showExistingMediaInEdit" class="media-box">
+                            <video
+                                v-if="isExistingVideo"
+                                :src="highlight.mediaUrl"
+                                controls
+                                preload="metadata"
+                                playsinline
+                                class="media-element is-compact"
+                            />
+                            <img
+                                v-else
+                                :src="highlight.mediaUrl"
+                                :alt="highlight.title"
+                                class="media-element is-compact"
+                            />
+                            <button
+                                type="button"
+                                class="btn-remove-media"
+                                :disabled="isSaving"
+                                @click="handleRemoveExistingMedia"
+                            >
+                                Remove media
+                            </button>
+                        </div>
+
+                        <p v-else-if="removeExistingMedia" class="media-removed-note">
+                            Media will be removed when saved.
+                        </p>
+
+                        <input
+                            ref="fileInputEl"
+                            type="file"
+                            accept="image/*,video/*"
+                            :disabled="isSaving"
+                            @change="handleFileChange"
+                        />
+                    </div>
+
                     <footer class="modal-footer">
                         <button
                             type="button"
                             class="btn-text"
-                            @click="isEditing = false"
+                            :disabled="isSaving"
+                            @click="cancelEditing"
                         >
                             CANCEL
                         </button>
@@ -228,7 +415,7 @@ async function handleDelete() {
                             class="btn-primary"
                             :disabled="isSaving"
                         >
-                            {{ isSaving ? 'Saving...' : 'SAVE' }}
+                            {{ isSaving ? (uploadStatus || 'Saving...') : 'SAVE' }}
                         </button>
                     </footer>
                 </form>
@@ -259,6 +446,8 @@ async function handleDelete() {
     padding: 1.5rem 1.75rem;
     color: rgba(255, 255, 255, 0.92);
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
+    max-height: calc(100dvh - 3rem);
+    overflow-y: auto;
 }
 
 .modal-header {
@@ -491,6 +680,47 @@ async function handleDelete() {
 .btn-icon-danger:hover {
     background: rgba(239, 68, 68, 0.12);
     border-color: rgba(248, 113, 113, 0.35);
+    color: #fca5a5;
+}
+
+.media-box {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    margin-bottom: 0.9rem;
+}
+
+.media-element {
+    display: block;
+    width: 100%;
+    max-height: 260px;
+    object-fit: cover;
+    border-radius: 14px;
+}
+
+.media-element.is-compact {
+    max-height: 180px;
+}
+
+.btn-remove-media {
+    align-self: flex-start;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 8px;
+    padding: 0.35rem 0.7rem;
+    color: rgba(255, 255, 255, 0.7);
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+
+.btn-remove-media:hover {
+    color: #fca5a5;
+    border-color: rgba(252, 165, 165, 0.4);
+}
+
+.media-removed-note {
+    margin: 0 0 0.35rem;
+    font-size: 0.75rem;
     color: #fca5a5;
 }
 </style>
