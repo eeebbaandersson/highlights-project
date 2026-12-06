@@ -34,7 +34,7 @@ class MediaStorageService
         $extension = self::ALLOWED_MIME_TYPES[$mimeType]
             ?? throw new \InvalidArgumentException(sprintf('Unsupported media type "%s"', $mimeType));
 
-        $folder = str_starts_with($mimeType, '/video') ? 'video' : 'images';
+        $folder = str_starts_with($mimeType, 'video/') ? 'video' : 'images';
         $objectKey = sprintf(
             'highlights/%s/%s/%s.%s',
             $folder,

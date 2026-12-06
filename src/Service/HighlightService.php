@@ -21,9 +21,17 @@ class HighlightService {
         private MediaStorageService $mediaStorageService,
     ) {}
 
+    /**
+     * @return list<array<string, mixed>>
+     */
     public function getAllHighlights(): array
     {
-        return $this->highlightRepository->findBy([], ['date' => 'DESC']);
+        $highlights = $this->highlightRepository->findBy([], ['date' => 'DESC']);
+
+        return array_map(
+            fn (Highlight $highlight): array => $this->serializeHighlight($highlight),
+            $highlights
+        );
     }
 
     public function createHighlight(array $data): Highlight
@@ -180,5 +188,22 @@ class HighlightService {
                 'category must be an integer ID or a string.'
             );
         }
+    }
+
+    public function serializeHighlight(Highlight $highlight): array
+    {
+        $mediaKey = $highlight->getMediaKey();
+
+        return [
+            'id' => $highlight->getId(),
+            'title' => $highlight->getTitle(),
+            'description' => $highlight->getDescription(),
+            'date' => $highlight->getDate()?->format('Y-m-d'),
+            'category' => $highlight->getCategory()?->getName(),
+            'mediaKey' => $mediaKey,
+            'mediaUrl' => $mediaKey !== null
+                ? $this->mediaStorageService->createPresignedReadUrl($mediaKey)
+                : null,
+        ];
     }
 }
