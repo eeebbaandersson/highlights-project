@@ -27,6 +27,10 @@ class Highlight
     #[ORM\ManyToOne(inversedBy: 'highlights')]
     private ?Category $category = null;
 
+    #[ORM\Column(length: 255, nullable: true)]
+    private ?string $mediaKey = null;
+
+
     public function getId(): ?int
     {
         return $this->id;
@@ -76,6 +80,18 @@ class Highlight
     public function setCategory(?Category $category): static
     {
         $this->category = $category;
+
+        return $this;
+    }
+
+    public function getMediaKey(): ?string
+    {
+        return $this->mediaKey;
+    }
+
+    public function setMediaKey(?string $mediaKey): static
+    {
+        $this->mediaKey = $mediaKey;
 
         return $this;
     }
