@@ -152,6 +152,13 @@ async function handleSave() {
     uploadStatus.value = ''
 
     try {
+        const highlightId = props.highlight.id
+        const payload = {
+            title: form.value.title.trim(),
+            date: form.value.date,
+            category: form.value.category || null,
+            description: form.value.description.trim() || null,
+        }
         let mediaKey = resolveNextMediaKey()
 
         if (selectedFile.value) {
@@ -160,13 +167,7 @@ async function handleSave() {
         }
 
         uploadStatus.value = 'Saving...'
-        const updated = await highlightService.update(props.highlight.id, {
-            title: form.value.title.trim(),
-            date: form.value.date,
-            category: form.value.category || null,
-            description: form.value.description.trim() || null,
-            mediaKey,
-        })
+        const updated = await highlightService.update(highlightId, { ...payload, mediaKey })
 
         resetMediaEditState()
         isEditing.value = false

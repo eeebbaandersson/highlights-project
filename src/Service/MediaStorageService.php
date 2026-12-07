@@ -46,7 +46,7 @@ class MediaStorageService
         $command = $this->s3Client->getCommand('PutObject', [
             'Bucket' => $this->bucket,
             'Key' => $objectKey,
-            'Content-Type' => $mimeType,
+            'ContentType' => $mimeType,
         ]);
 
         $request = $this->s3Client->createPresignedRequest(
