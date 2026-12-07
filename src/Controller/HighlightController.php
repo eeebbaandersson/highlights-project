@@ -2,7 +2,6 @@
 
 namespace App\Controller;
 
-use App\Entity\Highlight;
 use App\Service\HighlightService;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -37,7 +36,11 @@ class HighlightController extends AbstractController
           $data = json_decode($body, true);
           $highlight = $highlightService->createHighlight($data);
 
-          return $this->json($highlight, JsonResponse::HTTP_CREATED);
+          return $this->json(
+              $highlightService->serializeHighlight($highlight),
+          JsonResponse::HTTP_CREATED
+          );
+
       } catch (\Exception $exception) {
           return $this->json(['error' => $exception->getMessage()], JsonResponse::HTTP_BAD_REQUEST);
       }
@@ -59,7 +62,11 @@ class HighlightController extends AbstractController
             $data = json_decode($body, true);
             $highlight = $highlightService->updateHighlight($id, $data);
 
-            return $this->json($highlight, JsonResponse::HTTP_OK);
+            return $this->json(
+                $highlightService->serializeHighlight($highlight),
+                JsonResponse::HTTP_OK
+            );
+
         } catch (NotFoundHttpException $exception) {
             return $this->json(['error' => $exception->getMessage()], JsonResponse::HTTP_NOT_FOUND);
         } catch (\Exception $exception) {
