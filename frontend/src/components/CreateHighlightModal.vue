@@ -266,13 +266,27 @@ onBeforeUnmount(() => {
 
                 <div class="field">
                     <span>Image or video (optional)</span>
-                    <input
-                        ref="fileInputEl"
-                        type="file"
-                        accept="image/*,video/*"
-                        :disabled="isSaving"
-                        @change="handleFileChange"
-                    />
+                    <div class="file-picker">
+                        <input
+                            ref="fileInputEl"
+                            type="file"
+                            accept="image/*,video/*"
+                            class="file-input-hidden"
+                            :disabled="isSaving"
+                            @change="handleFileChange"
+                        />
+                        <button
+                            type="button"
+                            class="btn-file-select"
+                            :disabled="isSaving"
+                            @click="fileInputEl?.click()"
+                        >
+                            Choose file
+                        </button>
+                        <span class="file-name">
+                            {{ selectedFile ? selectedFile.name : 'No file chosen' }}
+                        </span>
+                    </div>
 
                     <div v-if="previewUrl" class="media-preview">
                         <video
@@ -447,6 +461,63 @@ onBeforeUnmount(() => {
 .field textarea:focus {
     outline: none;
     border-color: rgba(103, 232, 249, 0.55);
+}
+
+.file-input-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+.file-picker {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 0.45rem 0.7rem;
+    min-width: 0;
+}
+
+.file-picker:focus-within {
+    border-color: rgba(103, 232, 249, 0.55);
+}
+
+.btn-file-select {
+    flex-shrink: 0;
+    background: rgba(103, 232, 249, 0.14);
+    border: 1px solid rgba(103, 232, 249, 0.35);
+    border-radius: 6px;
+    padding: 0.32rem 0.65rem;
+    color: #a5f3fc;
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+.btn-file-select:hover:not(:disabled) {
+    background: rgba(103, 232, 249, 0.22);
+}
+
+.btn-file-select:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.file-name {
+    font-size: 0.82rem;
+    color: rgba(255, 255, 255, 0.55);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .modal-footer {
