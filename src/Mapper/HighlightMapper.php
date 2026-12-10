@@ -2,8 +2,8 @@
 
 namespace App\Mapper;
 
-use App\Dto\HighlightDto;
-use App\Dto\HighlightInputDto;
+use App\Dto\HighlightDTO;
+use App\Dto\HighlightInputDTO;
 use App\Entity\Highlight;
 use App\Repository\CategoryRepository;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
@@ -17,11 +17,11 @@ class HighlightMapper
     /**
      * @param array<string, mixed> $data
      */
-    public function fromArray(array $data): HighlightInputDto
+    public function fromArray(array $data): HighlightInputDTO
     {
         $this->validateInputTypes($data);
 
-        return new HighlightInputDto(
+        return new HighlightInputDTO(
             title: $data['title'] ?? null,
             description: $data['description'] ?? null,
             date: $data['date'] ?? null,
@@ -33,7 +33,7 @@ class HighlightMapper
         );
     }
 
-    public function applyToNewEntity(Highlight $highlight, HighlightInputDto $input): void
+    public function applyToNewEntity(Highlight $highlight, HighlightInputDTO $input): void
     {
         $highlight->setTitle($input->title ?? '');
         $highlight->setDescription($input->description ?? '');
@@ -45,7 +45,7 @@ class HighlightMapper
         }
     }
 
-    public function applyToExistingEntity(Highlight $highlight, HighlightInputDto $input): void
+    public function applyToExistingEntity(Highlight $highlight, HighlightInputDTO $input): void
     {
         if ($input->title !== null) {
             $highlight->setTitle($input->title);
@@ -72,9 +72,9 @@ class HighlightMapper
         }
     }
 
-    public function toDto(Highlight $highlight, ?string $mediaUrl): HighlightDto
+    public function toDto(Highlight $highlight, ?string $mediaUrl): HighlightDTO
     {
-        return new HighlightDto(
+        return new HighlightDTO(
             id: $highlight->getId(),
             title: $highlight->getTitle(),
             description: $highlight->getDescription(),

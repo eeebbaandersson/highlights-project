@@ -2,158 +2,82 @@
 
 namespace App\Service;
 
+use App\Dto\HighlightDTO;
 use App\Entity\Highlight;
-use App\Repository\CategoryRepository;
+use App\Mapper\HighlightMapper;
 use App\Repository\HighlightRepository;
-use App\Service\MediaStorageService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
-class HighlightService {
-
+class HighlightService
+{
     public function __construct(
         private EntityManagerInterface $entityManager,
         private HighlightRepository $highlightRepository,
-        private CategoryRepository $categoryRepository,
+        private HighlightMapper $highlightMapper,
         private ValidatorInterface $validator,
         private MediaStorageService $mediaStorageService,
     ) {}
 
     /**
-     * @return list<array<string, mixed>>
+     * @return list<HighlightDTO>
      */
     public function getAllHighlights(): array
     {
         $highlights = $this->highlightRepository->findBy([], ['date' => 'DESC']);
 
         return array_map(
-            fn (Highlight $highlight): array => $this->serializeHighlight($highlight),
+            fn (Highlight $highlight): HighlightDTO => $this->toHighlightDto($highlight),
             $highlights
         );
     }
 
-    public function createHighlight(array $data): Highlight
+    /**
+     * @param array<string, mixed> $data
+     */
+    public function createHighlight(array $data): HighlightDTO
     {
-        $this->validateInputTypes($data);
+        $input = $this->highlightMapper->fromArray($data);
 
         $highlight = new Highlight();
-        $highlight->setTitle($data['title'] ?? '');
-        $highlight->setDescription($data['description'] ?? '');
-        $highlight->setDate(new \DateTimeImmutable($data['date'] ?? 'now'));
+        $this->highlightMapper->applyToNewEntity($highlight, $input);
 
-        // Hämta kategori baserat på inskickat namn (eller ID)
-        if (!empty($data['category'])) {
-            $categoryIdentifier = $data['category'];
-
-            // Kolla om det är ett ID (siffra) eller ett namn (sträng)
-            if (is_numeric($categoryIdentifier)) {
-                $category = $this->categoryRepository->find($categoryIdentifier);
-            } else {
-                $category = $this->categoryRepository->findOneBy(['name' => $categoryIdentifier]);
-            }
-
-            if (!$category) {
-                throw new BadRequestHttpException("Category '{$categoryIdentifier}' not found.");
-            }
-
-            $highlight->setCategory($category);
-        }
-
-        $highlight->setMediaKey($this->normalizeMediaKey($data['mediaKey'] ?? null));
-
-        // Execute built in Symfony validation based on assert-rules
-        $errors = $this->validator->validate($highlight);
-
-        if (count($errors) > 0) {
-            throw new BadRequestHttpException((string) $errors);
-        }
+        $this->validateEntity($highlight);
 
         $this->entityManager->persist($highlight);
         $this->entityManager->flush();
 
-        return $highlight;
+        return $this->toHighlightDto($highlight);
     }
 
-    public function updateHighlight(int $id, array $data): Highlight
+    /**
+     * @param array<string, mixed> $data
+     */
+    public function updateHighlight(int $id, array $data): HighlightDTO
     {
-        $highlight = $this->highlightRepository->find($id);
-
-        if (!$highlight) {
-            throw new NotFoundHttpException("Highlight not found.");
-        }
-
-        $this->validateInputTypes($data);
-
-        if (isset($data['title'])) {
-            $highlight->setTitle($data['title']);
-        }
-
-        if (array_key_exists('description', $data)) {
-            $highlight->setDescription($data['description']);
-        }
-
-        if (isset($data['date'])) {
-            $highlight->setDate(new \DateTimeImmutable($data['date']));
-        }
-
-        if (array_key_exists('category', $data)) {
-            $categoryIdentifier = $data['category'];
-
-            if ($categoryIdentifier === null) {
-                $highlight->setCategory(null);
-            } else {
-                if (is_numeric($categoryIdentifier)) {
-                    $category = $this->categoryRepository->find($categoryIdentifier);
-                } else {
-                    $category = $this->categoryRepository->findOneBy([
-                        'name' => $categoryIdentifier,
-                    ]);
-                }
-
-                if (!$category) {
-                    throw new BadRequestHttpException(
-                        "Category '{$categoryIdentifier}' not found."
-                    );
-                }
-
-                $highlight->setCategory($category);
-            }
-        }
+        $highlight = $this->findHighlightOrFail($id);
+        $input = $this->highlightMapper->fromArray($data);
 
         $oldMediaKey = $highlight->getMediaKey();
-        $mediaKeyChanged = false;
+        $this->highlightMapper->applyToExistingEntity($highlight, $input);
 
-        if (array_key_exists('mediaKey', $data)) {
-            $newMediaKey = $this->normalizeMediaKey($data['mediaKey']);
-            $highlight->setMediaKey($newMediaKey);
-            $mediaKeyChanged = $newMediaKey !== $oldMediaKey;
-        }
-
-        $errors = $this->validator->validate($highlight);
-
-        if (count($errors) > 0) {
-            throw new BadRequestHttpException((string) $errors);
-        }
+        $this->validateEntity($highlight);
 
         $this->entityManager->flush();
 
-        if ($mediaKeyChanged && $oldMediaKey !== null) {
+        $newMediaKey = $highlight->getMediaKey();
+        if ($input->hasMediaKey && $oldMediaKey !== null && $newMediaKey !== $oldMediaKey) {
             $this->mediaStorageService->deleteObject($oldMediaKey);
         }
 
-        return $highlight;
+        return $this->toHighlightDto($highlight);
     }
 
-    public function deleteHighlight(int $id): void {
-
-        $highlight = $this->highlightRepository->find($id);
-
-        if (!$highlight) {
-            throw new NotFoundHttpException("Highlight not found.");
-        }
-
+    public function deleteHighlight(int $id): void
+    {
+        $highlight = $this->findHighlightOrFail($id);
         $mediaKey = $highlight->getMediaKey();
 
         $this->entityManager->remove($highlight);
@@ -164,46 +88,33 @@ class HighlightService {
         }
     }
 
-    private function normalizeMediaKey(?string $mediaKey): ?string
-    {
-        if ($mediaKey === null || trim($mediaKey) === '') {
-            return null;
-        }
-
-        return $mediaKey;
-    }
-
-    private function validateInputTypes(array $data): void
-    {
-        foreach (['title', 'description', 'date', 'mediaKey'] as $field) {
-            if (isset($data[$field]) && !is_string($data[$field])) {
-                throw new BadRequestHttpException("$field must be a string.");
-            }
-        }
-
-        if (isset($data['category'])
-            && !is_int($data['category'])
-            && !is_string($data['category'])) {
-            throw new BadRequestHttpException(
-                'category must be an integer ID or a string.'
-            );
-        }
-    }
-
-    public function serializeHighlight(Highlight $highlight): array
+    public function toHighlightDto(Highlight $highlight): HighlightDTO
     {
         $mediaKey = $highlight->getMediaKey();
+        $mediaUrl = $mediaKey !== null
+            ? $this->mediaStorageService->createPresignedReadUrl($mediaKey)
+            : null;
 
-        return [
-            'id' => $highlight->getId(),
-            'title' => $highlight->getTitle(),
-            'description' => $highlight->getDescription(),
-            'date' => $highlight->getDate()?->format('Y-m-d'),
-            'category' => $highlight->getCategory()?->getName(),
-            'mediaKey' => $mediaKey,
-            'mediaUrl' => $mediaKey !== null
-                ? $this->mediaStorageService->createPresignedReadUrl($mediaKey)
-                : null,
-        ];
+        return $this->highlightMapper->toDTO($highlight, $mediaUrl);
+    }
+
+    private function findHighlightOrFail(int $id): Highlight
+    {
+        $highlight = $this->highlightRepository->find($id);
+
+        if (!$highlight) {
+            throw new NotFoundHttpException('Highlight not found.');
+        }
+
+        return $highlight;
+    }
+
+    private function validateEntity(Highlight $highlight): void
+    {
+        $errors = $this->validator->validate($highlight);
+
+        if (count($errors) > 0) {
+            throw new BadRequestHttpException((string) $errors);
+        }
     }
 }
