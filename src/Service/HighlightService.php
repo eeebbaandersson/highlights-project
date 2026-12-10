@@ -4,8 +4,10 @@ namespace App\Service;
 
 use App\Dto\HighlightDTO;
 use App\Entity\Highlight;
+use App\Entity\MediaCleanupJob;
 use App\Mapper\HighlightMapper;
 use App\Repository\HighlightRepository;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
@@ -41,13 +43,17 @@ class HighlightService
     {
         $input = $this->highlightMapper->fromArray($data);
 
-        $highlight = new Highlight();
-        $this->highlightMapper->applyToNewEntity($highlight, $input);
+        $highlight = $this->runInTransaction(function () use ($input): Highlight {
+            $highlight = new Highlight();
+            $this->highlightMapper->applyToNewEntity($highlight, $input);
 
-        $this->validateEntity($highlight);
+            $this->validateEntity($highlight);
 
-        $this->entityManager->persist($highlight);
-        $this->entityManager->flush();
+            $this->entityManager->persist($highlight);
+            $this->entityManager->flush();
+
+            return $highlight;
+        });
 
         return $this->toHighlightDto($highlight);
     }
@@ -57,35 +63,43 @@ class HighlightService
      */
     public function updateHighlight(int $id, array $data): HighlightDTO
     {
-        $highlight = $this->findHighlightOrFail($id);
         $input = $this->highlightMapper->fromArray($data);
 
-        $oldMediaKey = $highlight->getMediaKey();
-        $this->highlightMapper->applyToExistingEntity($highlight, $input);
+        $highlight = $this->runInTransaction(function () use ($id, $input): Highlight {
+            $highlight = $this->findHighlightOrFail($id);
+            $oldMediaKey = $highlight->getMediaKey();
 
-        $this->validateEntity($highlight);
+            $this->highlightMapper->applyToExistingEntity($highlight, $input);
+            $this->validateEntity($highlight);
 
-        $this->entityManager->flush();
+            $this->entityManager->flush();
 
-        $newMediaKey = $highlight->getMediaKey();
-        if ($input->hasMediaKey && $oldMediaKey !== null && $newMediaKey !== $oldMediaKey) {
-            $this->mediaStorageService->deleteObject($oldMediaKey);
-        }
+            $newMediaKey = $highlight->getMediaKey();
+            if ($input->hasMediaKey && $oldMediaKey !== null && $newMediaKey !== $oldMediaKey) {
+                $this->entityManager->persist(new MediaCleanupJob($oldMediaKey));
+                $this->entityManager->flush();
+            }
+
+            return $highlight;
+        });
 
         return $this->toHighlightDto($highlight);
     }
 
     public function deleteHighlight(int $id): void
     {
-        $highlight = $this->findHighlightOrFail($id);
-        $mediaKey = $highlight->getMediaKey();
+        $this->runInTransaction(function () use ($id): void {
+            $highlight = $this->findHighlightOrFail($id);
+            $mediaKey = $highlight->getMediaKey();
 
-        $this->entityManager->remove($highlight);
-        $this->entityManager->flush();
+            $this->entityManager->remove($highlight);
 
-        if ($mediaKey !== null) {
-            $this->mediaStorageService->deleteObject($mediaKey);
-        }
+            if ($mediaKey !== null) {
+                $this->entityManager->persist(new MediaCleanupJob($mediaKey));
+            }
+
+            $this->entityManager->flush();
+        });
     }
 
     public function toHighlightDto(Highlight $highlight): HighlightDTO
@@ -96,6 +110,20 @@ class HighlightService
             : null;
 
         return $this->highlightMapper->toDTO($highlight, $mediaUrl);
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function runInTransaction(callable $operation): mixed
+    {
+        try {
+            return $this->entityManager->wrapInTransaction($operation);
+        } catch (UniqueConstraintViolationException) {
+            throw new BadRequestHttpException('This mediaKey is already in use by another highlight.');
+        }
     }
 
     private function findHighlightOrFail(int $id): Highlight
