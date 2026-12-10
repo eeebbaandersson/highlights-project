@@ -2,7 +2,7 @@
 
 namespace App\Dto;
 
-class HighlightInputDTO
+readonly class HighlightInputDTO
 {
     public function __construct(
         public ?string $title = null,

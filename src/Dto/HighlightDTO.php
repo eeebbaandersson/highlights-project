@@ -2,7 +2,7 @@
 
 namespace App\Dto;
 
-class HighlightDTO
+readonly class HighlightDTO
 {
     public function __construct(
         public ?int $id,
