@@ -38,9 +38,21 @@ class MediaCleanupCommand extends Command
         $io = new SymfonyStyle($input, $output);
         $limit = max(1, (int) $input->getOption('limit'));
 
-        $processed = $this->processor->processBatch($limit);
+        $result = $this->processor->processBatch($limit);
 
-        $io->success(sprintf('Processed %d media cleanup job(s).', $processed));
+        $message = sprintf(
+            'Processed %d media cleanup job(s); %d failed.',
+            $result['processed'],
+            $result['failed']
+        );
+
+        if ($result['failed'] > 0) {
+            $io->error($message);
+
+            return Command::FAILURE;
+        }
+
+        $io->success($message);
 
         return Command::SUCCESS;
     }

@@ -11,6 +11,7 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
 
 class HighlightService
@@ -21,6 +22,7 @@ class HighlightService
         private HighlightMapper $highlightMapper,
         private ValidatorInterface $validator,
         private MediaStorageService $mediaStorageService,
+        private LockFactory $lockFactory,
     ) {}
 
     /**
@@ -43,16 +45,18 @@ class HighlightService
     {
         $input = $this->highlightMapper->fromArray($data);
 
-        $highlight = $this->runInTransaction(function () use ($input): Highlight {
-            $highlight = new Highlight();
-            $this->highlightMapper->applyToNewEntity($highlight, $input);
+        $highlight = $this->runWithMediaKeyLock($input->mediaKey, function () use ($input): Highlight {
+            return $this->runInTransaction(function () use ($input): Highlight {
+                $highlight = new Highlight();
+                $this->highlightMapper->applyToNewEntity($highlight, $input);
 
-            $this->validateEntity($highlight);
+                $this->validateEntity($highlight);
 
-            $this->entityManager->persist($highlight);
-            $this->entityManager->flush();
+                $this->entityManager->persist($highlight);
+                $this->entityManager->flush();
 
-            return $highlight;
+                return $highlight;
+            });
         });
 
         return $this->toHighlightDto($highlight);
@@ -65,22 +69,28 @@ class HighlightService
     {
         $input = $this->highlightMapper->fromArray($data);
 
-        $highlight = $this->runInTransaction(function () use ($id, $input): Highlight {
-            $highlight = $this->findHighlightOrFail($id);
-            $oldMediaKey = $highlight->getMediaKey();
+        $lockKeys = [];
+        if ($input->hasMediaKey && $input->mediaKey !== null) {
+            $lockKeys[] = $input->mediaKey;
+        }
 
-            $this->highlightMapper->applyToExistingEntity($highlight, $input);
-            $this->validateEntity($highlight);
+        $highlight = $this->runWithMediaKeysLock($lockKeys, function () use ($id, $input): Highlight {
+            return $this->runInTransaction(function () use ($id, $input): Highlight {
+                $highlight = $this->findHighlightOrFail($id);
+                $oldMediaKey = $highlight->getMediaKey();
 
-            $this->entityManager->flush();
+                $this->highlightMapper->applyToExistingEntity($highlight, $input);
+                $this->validateEntity($highlight);
 
-            $newMediaKey = $highlight->getMediaKey();
-            if ($input->hasMediaKey && $oldMediaKey !== null && $newMediaKey !== $oldMediaKey) {
-                $this->entityManager->persist(new MediaCleanupJob($oldMediaKey));
+                $newMediaKey = $highlight->getMediaKey();
+                if ($input->hasMediaKey && $oldMediaKey !== null && $newMediaKey !== $oldMediaKey) {
+                    $this->entityManager->persist(new MediaCleanupJob($oldMediaKey));
+                }
+
                 $this->entityManager->flush();
-            }
 
-            return $highlight;
+                return $highlight;
+            });
         });
 
         return $this->toHighlightDto($highlight);
@@ -110,6 +120,51 @@ class HighlightService
             : null;
 
         return $this->highlightMapper->toDTO($highlight, $mediaUrl);
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function runWithMediaKeyLock(?string $mediaKey, callable $operation): mixed
+    {
+        if ($mediaKey === null || $mediaKey === '') {
+            return $operation();
+        }
+
+        return $this->runWithMediaKeysLock([$mediaKey], $operation);
+    }
+
+    /**
+     * @template T
+     * @param list<string> $mediaKeys
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function runWithMediaKeysLock(array $mediaKeys, callable $operation): mixed
+    {
+        $uniqueKeys = array_values(array_unique(array_filter(
+            $mediaKeys,
+            static fn (string $key): bool => $key !== ''
+        )));
+
+        sort($uniqueKeys);
+
+        $locks = [];
+        foreach ($uniqueKeys as $key) {
+            $lock = $this->lockFactory->createLock(sprintf('media_key_%s', sha1($key)));
+            $lock->acquire(true);
+            $locks[] = $lock;
+        }
+
+        try {
+            return $operation();
+        } finally {
+            foreach (array_reverse($locks) as $lock) {
+                $lock->release();
+            }
+        }
     }
 
     /**
