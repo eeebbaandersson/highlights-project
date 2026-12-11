@@ -8,6 +8,11 @@ use Doctrine\ORM\Mapping as ORM;
 
 #[ORM\Entity(repositoryClass: HighlightRepository::class)]
 #[ORM\Table(name: 'highlights')]
+#[ORM\UniqueConstraint(
+    name: 'uniq_highlights_media_key_not_null',
+    columns: ['media_key'],
+    options: ['where' => '(media_key IS NOT NULL)']
+)]
 class Highlight
 {
     #[ORM\Id]
@@ -29,7 +34,6 @@ class Highlight
 
     #[ORM\Column(length: 255, nullable: true)]
     private ?string $mediaKey = null;
-
 
     public function getId(): ?int
     {
