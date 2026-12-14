@@ -44,7 +44,7 @@ const subTitle = ref('Time passes in a blink of an eye, and even the most memora
     letter-spacing: 0.2em;
     text-transform: uppercase;
     color: #67e8f9;
-    margin-bottom: 0.5rem;
+    margin-bottom: -1rem;
     font-weight: 600;
 }
 
